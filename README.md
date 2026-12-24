@@ -11,6 +11,7 @@ Crop, straighten and name scans of music releases for [MusicBrainz](https://musi
 - Everything can be corrected by hand, with undo
 - Redacts dedications or numbers for good
 - Suggests standard formats from the measured size
+- Scanner profiles from a colour chart (IT8, ColorChecker and others) or by hand, for true colours
 - Never changes your originals; keeps format, resolution and colour profile
 
 ## Install
@@ -39,4 +40,4 @@ MusicBrainz does not want edited or "improved" artwork, nor square versions of a
 
 ## License
 
-[CC0 1.0](LICENSE)
+[CC0 1.0](LICENSE). The ColorChecker values in `program/charts.json` were published by X-Rite and taken from [colour-science](https://github.com/colour-science/colour).

@@ -19,6 +19,7 @@ from PIL import Image                                                   # noqa: 
 
 import scan_core as core                                                # noqa: E402
 import MBscancrop as S                                                  # noqa: E402
+import scanner_profile as charts                                        # noqa: E402
 
 # --- generated scan: printed square 120 × 120 mm at 200 dpi, rotated by 3°, on a bright background
 rng = np.random.default_rng(5)
@@ -53,6 +54,23 @@ for i in range(2):
     out.append(open(p + "_out.png", "rb").read())
 assert out[0] == out[1]
 print("Redaction ok")
+
+# --- Colour chart: drawn from the built-in values, distorted like a scanner, found and corrected again
+ref = charts.built_in()["ColorChecker Classic, since November 2014"]
+layout = charts.layouts(ref)[0]
+true = {i: charts._encode(charts.XYZ_TO_RGB @ v) for i, v in ref.items()}
+bed = np.full((900, 700, 3), 235, np.uint8)
+for i, x, y in layout[2]:
+    px, py = int(120 + x * 70), int(200 + y * 70)
+    cv2.rectangle(bed, (px - 28, py - 28), (px + 28, py + 28), tuple(int(round(v * 255)) for v in true[i]), -1)
+bed = cv2.warpAffine(bed, cv2.getRotationMatrix2D((350, 450), 1.5, 1), (700, 900), borderValue=(235, 235, 235))
+bed = np.rot90(np.round(255 * (bed / 255) ** 1.15 * [1, 0.95, 0.88]).astype(np.uint8), 1).copy()
+corners, layout, match = charts.find_chart(bed, ref)
+profile = charts.create(core.Scan("", bed, "png", "RGB", {}), ref, corners, layout)
+assert match > 0.97 and profile["before"] > 5 and profile["after"] < 2, (match, profile["before"], profile["after"])
+fixed = core.apply_colour(bed, "RGB", [profile])
+assert fixed.shape == bed.shape and core.apply_colour(bed, "RGB", []) is bed
+print("Colour chart ok")
 
 # --- The call that Explorer builds when files are dropped onto Start.bat
 for row_text, expected in (

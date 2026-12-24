@@ -109,7 +109,40 @@ COLOUR_NEUTRAL = dict(neutral=None, warmth=0, tint=0, brightness=0, contrast=0, 
 
 
 def colour_active(f):
-    return bool(f) and any(f.get(k) not in (None, 0) for k in COLOUR_NEUTRAL)
+    """f: slider settings, or a list of steps (chart correction of a scanner profile, slider settings)."""
+    if isinstance(f, list):
+        return any(colour_active(x) for x in f)
+    return bool(f) and ("matrix" in f or any(f.get(k) not in (None, 0) for k in COLOUR_NEUTRAL))
+
+
+def _apply_chart(a, f):
+    """Correction measured with a colour chart: tone curve per channel, then a mixture of the channels to sRGB."""
+    n = int(np.iinfo(a.dtype).max)
+    x = np.linspace(0, 1, n + 1)
+    curves = [np.interp(x, np.linspace(0, 1, len(c)), c).astype(np.float32) for c in f["curves"]]
+    m = np.array(f["matrix"], np.float32)
+    v = np.linspace(0, 1, 65536)
+    encode = np.round(np.where(v <= 0.0031308, 12.92 * v, 1.055 * v ** (1 / 2.4) - 0.055) * n).astype(a.dtype)
+    out = a.copy()
+    for y in range(0, a.shape[0], 256):
+        t = a[y:y + 256]
+        r, g, b = (curves[c][t[..., c]] for c in range(3))
+        terms = [r, g, b] if len(m) == 3 else [r, g, b, np.sqrt(r * g), np.sqrt(g * b), np.sqrt(b * r)]
+        for c in range(3):
+            q = sum(z * m[i, c] for i, z in enumerate(terms))
+            out[y:y + 256, :, c] = encode[(np.clip(q, 0, 1) * 65535 + 0.5).astype(np.int32)]
+    return out
+
+
+def icc_name(scan):
+    """Name of the colour profile in the scan ("" without one)."""
+    if not scan.meta.get("icc"):
+        return ""
+    from PIL import ImageCms
+    try:
+        return ImageCms.getProfileDescription(ImageCms.ImageCmsProfile(io.BytesIO(scan.meta["icc"]))).strip()
+    except (ImageCms.PyCMSError, OSError):
+        return "?"
 
 
 def _colour_curves(f, n):
@@ -138,6 +171,12 @@ def apply_colour(a, crop_mode, f):
         return a
     if crop_mode == "CMYK":
         raise ValueError("Colour correction is not possible for CMYK scans")
+    if isinstance(f, list):
+        for x in f:
+            a = apply_colour(a, crop_mode, x)
+        return a
+    if "matrix" in f:
+        return _apply_chart(a, f) if crop_mode in ("RGB", "RGBA") else a
     n = int(np.iinfo(a.dtype).max)
     if crop_mode in ("L", "LA"):
         curve = np.round(_colour_curves(dict(f, neutral=None, warmth=0, tint=0), n)[0] * n).astype(a.dtype)
@@ -1494,6 +1533,12 @@ def save_crop(scan: Scan, r: Frame, quarters, target, bg=None, jpeg="original", 
         else:
             a = cut(scan.arr, r, quarters, bg, margin, corners, scan.crop_mode)
             a = apply_colour(a, scan.crop_mode, colour)
+            if scan.crop_mode in ("RGB", "RGBA") and isinstance(colour, list) and any("matrix" in x for x in colour):
+                # The colours are sRGB now, the old description would be wrong
+                from PIL import ImageCms
+                meta = {k: v for k, v in scan.meta.items() if k != "colour"}
+                meta["icc"] = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
+                scan = Scan(scan.file_path, scan.arr, scan.art, scan.crop_mode, meta)
             if not same:
                 scan, a = _convert(scan, a, art)
             _write(scan, a, tmp, quarters, jpeg)

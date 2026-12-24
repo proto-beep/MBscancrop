@@ -38,15 +38,16 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
                                QWidget)
 
 import scan_core as core
+import scanner_profile as charts
 from scan_core import Frame
 
-VERSION = "1.4.2"
+VERSION = "1.5.0"
 MODES = [("full_bleed", "Full bleed (no margin)"), ("edge", "Exactly at the edge"),
         ("background", "With background"), ("manual", "Set by hand")]
 DEFAULTS = dict(crop_mode="full_bleed", trim_mm=0.1, margin_mm=1.3, media_bg=True, several=True, sensitivity=100, lid="auto",
                 jpeg="original", format="original", corners="surroundings", file_name="{no} {types} ({comment})",
                 folder="{artist} - {title} ({year}) [{catno}]", target="", originals=False, open_after=True,
-                last_folder="", auto_ratio=False, overview=True)
+                last_folder="", auto_ratio=False, overview=True, profile="")
 PREVIEW_SIZE = 2200
 COLOUR_SLIDERS = [("warmth", "Cold – Warm", -100), ("tint", "Green – Magenta", -100), ("brightness", "Brightness", -100),
               ("contrast", "Contrast", -100), ("saturation", "Saturation", -100),
@@ -64,6 +65,29 @@ def settings_path():
 
 def session_path():
     return os.path.join(os.path.dirname(settings_path()), "session.json")
+
+
+def profiles_path():
+    return os.path.join(os.path.dirname(settings_path()), "scanner profiles.json")
+
+
+def load_profiles():
+    """{name: {"steps": [chart correction and/or slider settings]}}"""
+    try:
+        with open(profiles_path(), encoding="utf-8") as f:
+            d = json.load(f)
+        return {n: p for n, p in d.items() if isinstance(p.get("steps"), list)}
+    except (OSError, ValueError, AttributeError):
+        return {}
+
+
+def save_profiles():
+    with open(profiles_path() + ".new", "w", encoding="utf-8") as f:
+        json.dump(PROFILES, f, ensure_ascii=False, indent=1)
+    os.replace(profiles_path() + ".new", profiles_path())
+
+
+PROFILES = {}
 
 
 def fmt_number(x):
@@ -106,6 +130,31 @@ class ScanItem:
         self.has_dpi = False        # only then are the millimetres right
         self.restored = None         # crops from a saved session
         self.again = False       # is being detected again
+        self.profile = ""        # name of the scanner profile
+        self.icc = ""            # name of the colour profile within the file
+        self._profiled = (None, None)
+
+    def steps(self):
+        """Colour steps of the scanner profile, as far as this scan allows them."""
+        if self.crop_mode == "CMYK":
+            return []
+        grey = self.crop_mode in ("L", "LA")
+        out = []
+        for x in PROFILES.get(self.profile, {}).get("steps", []):
+            if grey and "matrix" in x:
+                continue
+            out.append(dict(x, neutral=None, warmth=0, tint=0, saturation=0) if grey else x)
+        return [x for x in out if core.colour_active(x)]
+
+    def profiled(self):
+        """Reduced view with the scanner profile (without redactions)."""
+        steps = self.steps()
+        if not steps:
+            return self.small.arr
+        key = json.dumps(steps)
+        if self._profiled[0] != key:
+            self._profiled = (key, core.apply_colour(self.small.arr, "RGB", steps))
+        return self._profiled[1]
 
     def covered(self):
         """Reduced view with the redacted areas."""
@@ -185,13 +234,19 @@ class Crop:
             self.loss = max(0.0, 1 - self.frame.w * self.frame.h / (before.w * before.h))
 
     def effective_colour(self):
-        """Only what this scan allows: greyscale has no hue, CMYK stays untouched."""
+        """All colour steps for this crop: scanner profile, then its own settings. None: colours as in the scan.
+
+        Only what the scan allows: greyscale has no hue, CMYK stays untouched.
+        """
+        return self.scan_item.steps() + self.own_steps() or None
+
+    def own_steps(self):
         f = self.colour
         if not f or self.scan_item.crop_mode == "CMYK":
-            return None
+            return []
         if self.scan_item.crop_mode in ("L", "LA"):
             f = dict(f, neutral=None, warmth=0, tint=0, saturation=0)
-        return f if core.colour_active(f) else None
+        return [f] if core.colour_active(f) else []
 
     def effective_mode(self, e):
         if self.crop_mode:
@@ -266,7 +321,7 @@ def load_and_detect(file_path, page, e, sheet=True, do_detect=True):
     f = [] if not do_detect else core.detect(s, e["sensitivity"] / 100, e["lid"], e["several"], sheet)
     W, H = s.dims
     small = core.Scan(file_path, s.rgb8(PREVIEW_SIZE), s.art, "RGB")
-    return (W, H), small, f, s.art, core.dpi(s), s.crop_mode
+    return (W, H), small, f, s.art, core.dpi(s), s.crop_mode, core.icc_name(s)
 
 
 def fetch_release(mbid):
@@ -515,12 +570,13 @@ class Canvas(QWidget):
             s = self.to_screen((x0, y0))
             p.drawImage(QRectF(s.x(), s.y(), (x1 - x0) * self.zoom, (y1 - y0) * self.zoom), q, QRectF(q.rect()))
         else:
-            a = self.scan_item.small.arr
+            a = self.scan_item.profiled()
+            own = self.active.own_steps()
             n = max(1, int(a.shape[1] / (W * self.zoom * self.devicePixelRatioF())))      # not finer than visible
-            cache_key = (id(self.scan_item), n, sorted((k, str(v)) for k, v in f.items()))
+            cache_key = (id(self.scan_item), n, json.dumps(f))
             if self._coloured[0] != cache_key:
                 a = core.cv2.resize(a, None, fx=1 / n, fy=1 / n, interpolation=core.cv2.INTER_AREA) if n > 1 else a
-                self._coloured = (cache_key, qimage(np.ascontiguousarray(core.apply_colour(a, "RGB", f))))
+                self._coloured = (cache_key, qimage(np.ascontiguousarray(core.apply_colour(a, "RGB", own))))
             q = self._coloured[1]
             p.drawImage(QRectF(self.pos0.x(), self.pos0.y(), W * self.zoom, H * self.zoom), q, QRectF(q.rect()))
         p.restore()
@@ -717,7 +773,7 @@ class Canvas(QWidget):
             super().keyPressEvent(ev)
 
 
-def result_image(t, e, colour_hidden=False):
+def result_image(t, e, colour_hidden=False, only_profile=False):
     """Compute the result from the small view - fast enough while dragging."""
     b = t.scan_item
     k = b.small.arr.shape[1] / b.dims[0]
@@ -728,7 +784,8 @@ def result_image(t, e, colour_hidden=False):
     try:
         a = core.cut(a, Frame(r.cx * k, r.cy * k, r.w * k, r.h * k, r.angle), t.quarters, bg,
                           math.ceil(t.scan_border() * k), t.corners or e["corners"], "RGB")
-        return qimage(np.ascontiguousarray(core.apply_colour(a, "RGB", None if colour_hidden else t.effective_colour())))
+        return qimage(np.ascontiguousarray(core.apply_colour(a, "RGB", None if colour_hidden else
+                                                         t.scan_item.steps() if only_profile else t.effective_colour())))
     except ValueError:
         return QImage()
 
@@ -784,6 +841,256 @@ class Overview(QDialog):
     def _go_to(self, i):
         self.target = i.data(Qt.UserRole)
         self.reject()
+
+
+class ChartView(QWidget):
+    """Shows the scan of the chart with the measured fields; the four corners can be dragged."""
+    moved = Signal()
+
+    def __init__(self):
+        super().__init__()
+        self.image = self.corners = self.layout_ = self.drag = None
+        self.setMinimumSize(520, 380)
+
+    def place(self):
+        k = min((self.width() - 20) / self.image.width(), (self.height() - 20) / self.image.height())
+        return k * self.scale, QPointF((self.width() - k * self.image.width()) / 2, (self.height() - k * self.image.height()) / 2)
+
+    def paintEvent(self, _ev):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setRenderHint(QPainter.SmoothPixmapTransform)
+        p.fillRect(self.rect(), QColor("#4a4e53"))
+        if self.image is None:
+            p.setPen(Qt.white)
+            p.drawText(self.rect(), Qt.AlignCenter, "The scan of the chart appears here")
+            return
+        k, o = self.place()
+        p.drawImage(QRectF(o.x(), o.y(), self.image.width() * k / self.scale, self.image.height() * k / self.scale), self.image)
+        if self.corners is None:
+            return
+        cols, rows, patches, _ = self.layout_
+        d = 0.225
+        q = [(i, x + a, y + b) for i, x, y in patches for a, b in ((-d, -d), (d, -d), (d, d), (-d, d))]
+        pts = charts._points(self.corners, (cols, rows), q, 1, 0).reshape(-1, 4, 2) * k
+        p.setPen(QPen(QColor(255, 255, 255, 200), 1))
+        for f in pts:
+            p.drawPolygon(QPolygonF([QPointF(*c) + o for c in f.tolist()]))
+        p.setPen(QPen(YELLOW, 2))
+        c = [QPointF(*(x * k).tolist()) + o for x in self.corners]
+        p.drawPolygon(QPolygonF(c))
+        p.setBrush(QBrush(YELLOW))
+        for x in c:
+            p.drawEllipse(x, 6, 6)
+        p.drawText(c[0] + QPointF(8, -8), patches[0][0])
+
+    def mousePressEvent(self, ev):
+        if self.corners is None:
+            return
+        k, o = self.place()
+        d = [(QPointF(*(x * k).tolist()) + o - ev.position()).manhattanLength() for x in self.corners]
+        self.drag = int(np.argmin(d)) if min(d) < 30 else None
+
+    def mouseMoveEvent(self, ev):
+        if self.drag is not None:
+            k, o = self.place()
+            q = (ev.position() - o) / k
+            self.corners[self.drag] = (q.x(), q.y())
+            self.update()
+
+    def mouseReleaseEvent(self, _ev):
+        if self.drag is not None:
+            self.drag = None
+            self.moved.emit()
+
+
+def _find_chart(path, page, ref):
+    s = core.load_scan(path, page)
+    if s.crop_mode not in ("RGB", "RGBA"):
+        raise ValueError("The chart has to be scanned in colour (RGB).")
+    corners, layout, q = charts.find_chart(s.rgb8(), ref)
+    return s, corners, layout, q, charts.create(s, ref, corners, layout)
+
+
+class ProfileDialog(QDialog):
+    """New scanner profile: from the scan of a colour chart, or by hand from the current settings."""
+
+    def __init__(self, main_window, way):
+        super().__init__(main_window)
+        self.w = main_window
+        self.setWindowTitle("New scanner profile")
+        self.scan = self.ref = self.step = self.result_ = None
+        self.run = 0
+        self.known = charts.built_in()
+        v = QVBoxLayout(self)
+        f = QFormLayout()
+        self.f_name = QLineEdit()
+        self.f_name.setPlaceholderText("Name of the scanner or any other name")
+        self.f_name.textChanged.connect(self._ready)
+        f.addRow("Name", self.f_name)
+        self.c_way = QComboBox()
+        self.c_way.addItem("From the scan of a colour chart", "chart")
+        self.c_way.addItem("By hand, from the settings of the selected image", "hand")
+        self.c_way.setCurrentIndex(self.c_way.findData(way))
+        self.c_way.currentIndexChanged.connect(self._ready)
+        f.addRow("Create", self.c_way)
+        v.addLayout(f)
+        self.g_chart = QWidget()
+        g = QVBoxLayout(self.g_chart)
+        g.setContentsMargins(0, 0, 0, 0)
+        f = QFormLayout()
+        self.c_chart = QComboBox()
+        self.c_chart.addItem("Chart with a values file (IT8 and most others)", "")
+        for n in self.known:
+            self.c_chart.addItem(n, n)
+        self.c_chart.currentIndexChanged.connect(self._chart_chosen)
+        f.addRow("Chart", self.c_chart)
+        self.b_ref = QPushButton("Choose file …")
+        self.b_ref.clicked.connect(self._choose_ref)
+        self.b_ref.setToolTip("Text file with the true colours, made by the manufacturer for exactly your chart")
+        f.addRow("Values file", self.b_ref)
+        self.b_scan = QPushButton("Choose file …")
+        self.b_scan.clicked.connect(self._choose_scan)
+        f.addRow("Scan of the chart", self.b_scan)
+        g.addLayout(f)
+        t = QLabel("Scan the chart with the same settings as your covers. Automatic exposure, colour restoration and "
+                   "sharpening have to be off in the scanner software, otherwise every scan turns out differently.")
+        t.setWordWrap(True)
+        g.addWidget(t)
+        self.view = ChartView()
+        self.view.moved.connect(self._measure)
+        g.addWidget(self.view, 1)
+        v.addWidget(self.g_chart, 1)
+        self.t_info = QLabel()
+        self.t_info.setWordWrap(True)
+        self.t_info.setTextFormat(Qt.RichText)
+        v.addWidget(self.t_info)
+        h = QHBoxLayout()
+        h.addStretch()
+        b = QPushButton("Cancel")
+        b.clicked.connect(self.reject)
+        h.addWidget(b)
+        self.b_save = QPushButton("Save profile")
+        self.b_save.setDefault(True)
+        self.b_save.clicked.connect(self._save)
+        h.addWidget(self.b_save)
+        v.addLayout(h)
+        self.resize(760, 780)
+        self.info = ""
+        self._ready()
+
+    def _chart_chosen(self, _i=0):
+        name = self.c_chart.currentData()
+        self.b_ref.setEnabled(not name)
+        self.ref = self.known.get(name)
+        self.b_ref.setText("Built in" if name else "Choose file …")
+        self._search()
+
+    def _choose_ref(self):
+        p, _ = QFileDialog.getOpenFileName(self, "Values file of the chart", self.w.e["last_folder"],
+                                           "Values files (*.txt *.cie *.it8 *.q60 *.cgats *.csv *.tsv);;All files (*)")
+        if p:
+            self.set_ref(p)
+
+    def set_ref(self, p):
+        self.ref, self.step = None, None
+        try:
+            self.ref = charts.read_reference(p)
+            charts.layouts(self.ref)
+            self.b_ref.setText(os.path.basename(p))
+        except (OSError, ValueError) as e:
+            self.ref = None
+            self.b_ref.setText("Choose file …")
+            self._say(f"⚠ {e}")
+        self._search()
+
+    def _choose_scan(self):
+        p, _ = QFileDialog.getOpenFileName(self, "Scan of the chart", self.w.e["last_folder"],
+                                           "Images (" + " ".join("*" + x for x in core.EXTENSIONS) + ")")
+        if p:
+            self.set_scan(p)
+
+    def set_scan(self, p):
+        self.scan = p
+        self.b_scan.setText(os.path.basename(p))
+        self._search()
+
+    def _say(self, text):
+        self.info = text
+        self._ready()
+
+    def _search(self):
+        self.step = None
+        self.view.corners = None
+        self.view.update()
+        self.run += 1
+        if not self.ref or not self.scan:
+            return self._ready()
+        self._say("Looking for the chart … this takes up to half a minute.")
+        a, run = Job(_find_chart, self.scan, 0, self.ref), self.run
+        a.s.done.connect(lambda r, a=a: (Job.pending.discard(a), self._found(run, r)))
+        a.s.error_text.connect(lambda t, a=a: (Job.pending.discard(a), run == self.run and self._say(f"⚠ {t}")))
+        self.w.pool.start(a, 5)
+
+    def _found(self, run, r):
+        if run != self.run or not self.isVisible():
+            return
+        self.full, self.view.corners, self.view.layout_, self.match, self.step = r
+        small = self.full.rgb8(1400)
+        self.view.image, self.view.scale = qimage(np.ascontiguousarray(small)), self.full.dims[0] / small.shape[1]
+        self.view.scale = 1 / self.view.scale
+        self.view.update()
+        self._judge()
+
+    def _measure(self):
+        """The corners were dragged."""
+        try:
+            self.step = charts.create(self.full, self.ref, self.view.corners, self.view.layout_)
+            self.match = 1.0
+        except (ValueError, np.linalg.LinAlgError) as e:
+            self.step = None
+            return self._say(f"⚠ {e}")
+        self._judge()
+
+    def _judge(self):
+        c = self.step
+        s = (f"Average difference to the true colours: <b>{c['before']:.1f}</b> before, <b>{c['after']:.1f}</b> with the profile "
+             f"({c['patches']} patches; 1 is barely visible).")
+        if self.match < 0.85 or c["after"] > 4:
+            s += ("<br><span style='color:#b07800'>⚠ That does not fit well. Do the white squares lie within the patches? If not, "
+                  "drag the yellow corners. If they do, the values file belongs to another chart, or the scanner software "
+                  "changes the colours by itself.</span>")
+        elif c["after"] >= c["before"]:
+            s += "<br>Your scanner is already as exact as this chart can measure. A profile brings nothing here."
+        else:
+            s += "<br>The white squares should lie within the patches; otherwise drag the yellow corners."
+        if c["clipped"] > 0.02:
+            s += ("<br><span style='color:#b07800'>⚠ Some patches are pure white in the scan. Detail is lost there: "
+                  "scan a little darker.</span>")
+        self._say(s)
+
+    def _ready(self, *_):
+        hand = self.c_way.currentData() == "hand"
+        self.g_chart.setVisible(not hand)
+        t = self.w.active
+        ok = t is not None and bool(t.own_steps()) if hand else self.step is not None
+        if hand:
+            self.t_info.setText("The colour settings of the selected image become the standard for this scanner. "
+                                "Best compare the image with the original in daylight." if ok else
+                                "⚠ No colour settings yet. Select a typical scan, set the sliders in the tab “Colour” so that it "
+                                "looks like the original, then come back here.")
+        else:
+            self.t_info.setText(self.info)
+        self.b_save.setEnabled(ok and bool(self.f_name.text().strip()))
+
+    def _save(self):
+        name = self.f_name.text().strip()
+        if name in PROFILES and not self.w._ask(f"There is already a profile “{name}”. Replace it?"):
+            return
+        hand = self.c_way.currentData() == "hand"
+        t = self.w.active
+        self.result_ = name, (t.scan_item.steps() + t.own_steps()) if hand else [self.step], hand
+        self.accept()
 
 
 # ---------------------------------------------------------------- Window
@@ -1076,6 +1383,22 @@ class Window(QMainWindow):
         self.t_colour = QLabel()
         self.t_colour.setWordWrap(True)
         v.addWidget(self.t_colour)
+        g = QGroupBox("Scanner profile")
+        l = QGridLayout(g)
+        self.c_profile = QComboBox()
+        self.c_profile.setToolTip("Used for this scan and for all scans you add from now on")
+        self.c_profile.activated.connect(self._profile_chosen)
+        l.addWidget(self.c_profile, 0, 0, 1, 2)
+        l.addWidget(self._button("New profile …", lambda: self.new_profile("chart"),
+                                 "From the scan of a colour chart, or by hand from the settings below"), 1, 0)
+        self.b_profile_all = self._button("Use for all scans", self.profile_to_all, "Set this profile for every scan in the list")
+        l.addWidget(self.b_profile_all, 1, 1)
+        self.b_profile_del = self._button("Delete profile", self.delete_profile)
+        l.addWidget(self.b_profile_del, 2, 0)
+        self.t_profile = QLabel()
+        self.t_profile.setWordWrap(True)
+        l.addWidget(self.t_profile, 3, 0, 1, 2)
+        v.addWidget(g)
         g = QGroupBox("White balance")
         l = QGridLayout(g)
         self.b_auto = self._button("Automatic", self.auto_neutral, "Looks for bright paper in the crop and makes it neutral")
@@ -1112,7 +1435,9 @@ class Window(QMainWindow):
         h.addWidget(b, 0, 0, 1, 2)
         h.addWidget(self._button("Reset colour", self.reset_colour), 1, 0)
         h.addWidget(self._button("Use for all images", self.colour_to_all,
-                                "Useful if the scanner gives every scan the same colour cast"), 1, 1)
+                                "Copy these settings to every image"), 1, 1)
+        h.addWidget(self._button("Save as scanner profile …", lambda: self.new_profile("hand"),
+                                 "Use these settings for every scan from this scanner"), 2, 0, 1, 2)
         v.addLayout(h)
         t = QLabel("With everything at 0 the colours stay exactly as in the scan. Many things look different on a screen than "
                    "in print, so when in doubt change little or nothing. Yellowed paper belongs to the original. "
@@ -1275,7 +1600,7 @@ class Window(QMainWindow):
 
     def reset_settings(self):
         self._check_state()
-        self.e.update({k: v for k, v in DEFAULTS.items() if k not in ("last_folder",)})
+        self.e.update({k: v for k, v in DEFAULTS.items() if k not in ("last_folder", "profile")})
         self._remember()
         self._show_settings()
         for t in self.crops:
@@ -1328,6 +1653,7 @@ class Window(QMainWindow):
         self._remember()
         for p, page, start_ in new:
             b = ScanItem(p, page, start_)
+            b.profile = self.e["profile"] if self.e["profile"] in PROFILES else ""
             self.scans.append(b)
             i = QListWidgetItem(b.name)
             i.setToolTip(p)
@@ -1358,7 +1684,7 @@ class Window(QMainWindow):
             return
         self._check_state()
         again, restored = b.again, b.restored
-        b.dims, b.small, detections, b.art, dpi, b.crop_mode = r
+        b.dims, b.small, detections, b.art, dpi, b.crop_mode, b.icc = r
         b.pxmm, b.has_dpi = (dpi or 300) / 25.4, bool(dpi)
         b.again, b._covered = False, None
         b.qsmall = qimage(b.small.arr)
@@ -1658,7 +1984,7 @@ class Window(QMainWindow):
 
     # --- Undo and session
     def _state(self):
-        return (list(self.scans), {b: (list(b.areas), b.sheet) for b in self.scans if b.done},
+        return (list(self.scans), {b: (list(b.areas), b.sheet, b.profile) for b in self.scans if b.done},
                 [(t.scan_item, t.state()) for t in self.crops])
 
     def _check_state(self):
@@ -1698,15 +2024,16 @@ class Window(QMainWindow):
                 if not (b.done or b.error_text):
                     self._read(b)
             self.l_scans.blockSignals(False)
-        for b, (fl, sheet) in scan_states.items():
-            b.areas, b.sheet, b._covered = list(fl), sheet, None
+        for b, (fl, sheet, profile) in scan_states.items():
+            b.areas, b.sheet, b.profile, b._covered = list(fl), sheet, profile, None
         self.crops = [Crop.from_state(b, d) for b, d in crops] + rest
         for t in self.crops:
             t.compute(self.e)
         self.active = self.crops[min(slot, len(self.crops) - 1)] if self.crops else None
         # jump to where something has changed
         now = self._state()
-        different = [i for i, x in enumerate(now[2]) if x not in self.state[2]]
+        different = [i for i, x in enumerate(now[2]) if x not in self.state[2]
+                     or now[1].get(x[0], ())[2:] != self.state[1].get(x[0], ())[2:]]
         if different:
             self.active = self.crops[different[0]]
         self.active_scan = self.active.scan_item if self.active else (active_scan if active_scan in self.scans else None)
@@ -1742,7 +2069,7 @@ class Window(QMainWindow):
             done = [b for b in self.scans if b.done]
             d = dict(version=1, timestamp=time.time(), release=self.release, fields={k: f.text() for k, f in self.f_rel.items()},
                      folder=self.f_folder.text() if self.folder_by_hand else None,
-                     scans=[dict(file_path=b.file_path, page=b.page, name=b.name, stem=b.stem, sheet=b.sheet, hint=b.hint,
+                     scans=[dict(file_path=b.file_path, page=b.page, name=b.name, stem=b.stem, sheet=b.sheet, hint=b.hint, profile=b.profile,
                                   file_name=self._fingerprint(b.file_path), areas=[[vars(f), a] for f, a in b.areas])
                              for b in done],
                      crops=[dict(t.state(), scan_item=done.index(t.scan_item)) for t in self.crops])
@@ -1791,6 +2118,7 @@ class Window(QMainWindow):
                 continue
             b = ScanItem(x["file_path"], x["page"])
             b.name, b.stem, b.sheet, b.hint = x["name"], x["stem"], x["sheet"], x["hint"]
+            b.profile = x.get("profile", "")
             if fingerprint == x["file_name"]:
                 b.areas = [(Frame(**f), a) for f, a in x["areas"]]
                 b.restored = [dict(t, slot=j) for j, t in enumerate(d["crops"]) if t["scan_item"] == i]
@@ -1901,7 +2229,8 @@ class Window(QMainWindow):
     def _show_colour(self):
         t = self.active
         m = t.scan_item.crop_mode if t else ""
-        self.w_colour.setEnabled(t is not None and m != "CMYK")
+        for g in self.w_colour.findChildren(QGroupBox):          # profiles can be made without a scan
+            g.setEnabled(m != "CMYK" and (t is not None or g.title() == "Scanner profile"))
         s, self.locked = self.locked, True
         f = dict(core.COLOUR_NEUTRAL, **(t.colour or {})) if t else dict(core.COLOUR_NEUTRAL)
         grey = m in ("L", "LA")
@@ -1920,7 +2249,78 @@ class Window(QMainWindow):
         self.t_colour.setText("CMYK scans stay unchanged, because a correction here would falsify the printing colours." if m == "CMYK"
                              else "Greyscale scan: hue and saturation do not exist here." if grey
                              else "For the selected image: " + ("<b>colours changed</b>" if t and t.effective_colour() else "colours as in the scan"))
+        self._show_profiles(t)
         self.locked = s
+
+    def _show_profiles(self, t):
+        name = t.scan_item.profile if t else self.e["profile"]
+        self.c_profile.clear()
+        self.c_profile.addItem("None", "")
+        for n in sorted(PROFILES, key=str.lower):
+            self.c_profile.addItem(n, n)
+        self.c_profile.setCurrentIndex(max(0, self.c_profile.findData(name)))
+        p = PROFILES.get(name)
+        self.b_profile_del.setEnabled(p is not None)
+        self.b_profile_all.setEnabled(len(self.scans) > 1)
+        s = ""
+        if p:
+            c = next((x for x in p["steps"] if "matrix" in x), None)
+            s = "Set by hand." if c is None else (f"From a colour chart: average difference {c['before']:.1f} before, "
+                                                 f"{c['after']:.1f} after (1 is barely visible).")
+            if c and t and t.scan_item.crop_mode in ("L", "LA"):
+                s = "A profile from a colour chart has no effect on greyscale scans."
+            elif c and t and t.scan_item.icc != c.get("icc", ""):
+                s += (" <span style='color:#b07800'>⚠ This scan has another colour setting than the chart "
+                      f"(“{t.scan_item.icc or 'none'}” instead of “{c.get('icc') or 'none'}”). Was it made with the same scanner "
+                      "and the same settings?</span>")
+        self.t_profile.setText(s)
+        self.t_profile.setVisible(bool(s))
+
+    def _profile_chosen(self, _i):
+        name = self.c_profile.currentData()
+        self.e["profile"] = name
+        self._remember()
+        if self.active_scan:
+            self.active_scan.profile = name
+            self._changed()
+
+    def profile_to_all(self):
+        name = self.c_profile.currentData()
+        for b in self.scans:
+            b.profile = name
+        self.e["profile"] = name
+        self._remember()
+        self._changed()
+        self.statusBar().showMessage(f"{'Profile “' + name + '”' if name else 'No profile'} for {len(self.scans)} scans "
+                                     "(Ctrl+Z undoes it)", 6000)
+
+    def new_profile(self, way):
+        d = ProfileDialog(self, way)
+        if d.exec() != QDialog.Accepted:
+            return
+        name, steps, by_hand = d.result_
+        PROFILES[name] = dict(steps=steps, created=time.strftime("%Y-%m-%d"))
+        save_profiles()
+        if by_hand and self.active:            # the settings are part of the profile now
+            self.active.colour = None
+        for b in self.scans:
+            b._profiled = (None, None)
+            b.profile = name
+        self.e["profile"] = name
+        self._remember()
+        self._changed()
+        self.statusBar().showMessage(f"Profile “{name}” is used for all scans in the list and for new ones", 8000)
+
+    def delete_profile(self):
+        name = self.c_profile.currentData()
+        if name in PROFILES and self._ask(f"Delete the profile “{name}”? This cannot be undone. Scans that use it get their "
+                                          "original colours back; finished images stay as they are."):
+            del PROFILES[name]
+            save_profiles()
+            if self.e["profile"] == name:
+                self.e["profile"] = ""
+                self._remember()
+            self._changed()
 
     def _set_colour(self, **k):
         if self.active:
@@ -1933,7 +2333,7 @@ class Window(QMainWindow):
         b = self.active_scan
         if not self.active or not b:
             return
-        a = b.small.arr
+        a = b.profiled()
         k = a.shape[1] / b.dims[0]
         x, y = int(p[0] * k), int(p[1] * k)
         f = np.median(a[max(0, y - 3):y + 4, max(0, x - 3):x + 4].reshape(-1, 3), axis=0) / 255
@@ -1949,7 +2349,7 @@ class Window(QMainWindow):
         t = self.active
         if not t:
             return
-        q = result_image(t, self.e, True)
+        q = result_image(t, self.e, only_profile=True)
         if q.isNull():
             return
         z = np.frombuffer(q.constBits(), np.uint8).reshape(q.height(), q.bytesPerLine())[:, :q.width() * 3]
@@ -2349,6 +2749,7 @@ def main():
     paths = sys.argv[1:] or paths_from_command_line(os.environ.get("MBSCANCROP_COMMAND_LINE", ""))
     if Channel.hand_over(paths):
         return 0
+    PROFILES.update(load_profiles())
     f = Window()
     f.channel = Channel(f)
     f.show()

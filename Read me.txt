@@ -1,4 +1,4 @@
-﻿MBscancrop 1.4.2
+﻿MBscancrop 1.5.0
 
 START
   Unpack the ZIP, then double-click Start.bat. The first start downloads the components
@@ -41,6 +41,20 @@ UPLOAD
 COLOUR
   Tab "Colour": white balance (automatic or by picking a white spot) and sliders, for one image or for all.
   With everything at 0 the colours stay exactly as in the scan. CMYK scans always stay unchanged.
+
+SCANNER PROFILES
+  Tab "Colour" > "New profile ...". Enter a name, then either
+  - from the scan of a colour chart: choose the chart, its values file and the scan. The program finds the chart,
+    measures it and shows how exact the result is. Or
+  - by hand: set the sliders on a typical scan until it looks like the original, then save them as a profile.
+  The profile is then used for all scans in the list and for new ones. With several scanners choose it per scan.
+
+  Charts: every chart whose patches form a regular grid, with a values file from its manufacturer (IT8.7/2,
+  ISO 12641-2, HutchColor, SpyderCheckr and others; text files with Lab or XYZ values, or a table with a heading like
+  "Patch;L;a;b"). For ColorChecker Classic and Digital SG the values are built in. The values file has to belong to
+  exactly your chart. Charts for slides and film do not fit.
+  In the scanner software switch off automatic exposure, colour restoration and sharpening, for the chart and for the
+  covers. Then one scan of the chart is enough. Scan it again after changing the scanner, its settings or software.
 
 SESSION
   The program remembers work that is not saved and offers it again at the next start.
