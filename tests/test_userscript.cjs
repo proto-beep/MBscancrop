@@ -12,7 +12,7 @@ const cases = [
   ['Artist - Album - Front.jpg', [1], ''], ['matrix_runout (side B).jpg', [15], 'side B'], ['Front, Front.jpg', [1], ''],
   // must stay without a type
   ['Back to Black.jpg', [], ''], ['Front Line Assembly - Caustic Grip.jpg', [], ''], ['Front, unknown.jpg', [], ''],
-  ['IMG_1234.jpg', [], ''], ['image2026-12-01-112438-1.jpg', [], ''], ['Album (Deluxe Edition).jpg', [], ''],
+  ['IMG_1234.jpg', [], ''], ['scan 2000-01-01 0001.jpg', [], ''], ['Album (Deluxe Edition).jpg', [], ''],
   ['constructor.jpg', [], ''], [').jpg', [], ''], ['', [], ''],
 ];
 for (const [name, types, comment] of cases) {
