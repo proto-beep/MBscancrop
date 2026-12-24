@@ -1,4 +1,4 @@
-﻿MBscancrop 1.4.0
+﻿MBscancrop 1.4.1
 
 START
   Unpack the ZIP, then double-click Start.bat. The first start downloads the components

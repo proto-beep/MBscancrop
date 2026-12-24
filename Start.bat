@@ -21,6 +21,8 @@ set "QT_PLUGIN_PATH="
 set "QT_QPA_PLATFORM_PLUGIN_PATH="
 set "VIRTUAL_ENV="
 set "CONDA_PREFIX="
+rem Otherwise Windows PowerShell finds the modules of PowerShell 7 when started from there
+set "PSModulePath="
 set "BASE=%LOCALAPPDATA%\MBscancrop"
 set "UV_CACHE_DIR=%BASE%\cache"
 set "UV_PYTHON_INSTALL_DIR=%BASE%\python"

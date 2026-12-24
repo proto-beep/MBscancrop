@@ -17,7 +17,7 @@ jobs:
       QT_QPA_PLATFORM: offscreen
       PYTHONUTF8: '1'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Start.bat with dropped files
         shell: pwsh
         run: |
@@ -38,5 +38,5 @@ jobs:
   userscript:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - run: node tests/test_userscript.cjs
