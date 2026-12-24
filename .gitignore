@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+*.zip
+
+# never commit real scans
+*.jpg
+*.jpeg
+*.png
+*.tif
+*.tiff
+*.pdf
+!images/**

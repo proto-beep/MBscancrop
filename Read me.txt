@@ -1,0 +1,56 @@
+﻿MBscancrop 1.4.0
+
+START
+  Unpack the ZIP, then double-click Start.bat. The first start downloads the components
+  (to %LOCALAPPDATA%\MBscancrop). If Windows asks: "More info" > "Run anyway".
+
+STEPS
+  1. Drag a folder with scans into the window, or in Explorer straight onto Start.bat. Check scans marked yellow.
+  2. Tick the MusicBrainz type of each image, rotate by 90° with R if needed.
+  3. Paste the MusicBrainz link under "Release & folder" and load it.
+  4. Save all (Ctrl+S). First an overview shows all finished images, a click goes to one of them.
+     The originals are only read, never changed.
+
+KEYS
+  R / Shift+R      rotate 90°              + / -           rotate 0.1°
+  Page up / down   previous, next image    Arrow keys      move the crop by 1 px (Shift: 10)
+  Ctrl+N           new crop                Ctrl+L          align to a line
+  Ctrl+B           redact                  F3              show the result
+  Ctrl+Z / Ctrl+Y  undo, redo              F4              overview of all finished images
+  1 to 0           MusicBrainz type (the digit is next to it)     Enter in the scan: next image
+  Mouse wheel      zoom                    Hold right mouse button: pan, double-click: fit
+
+ROTATING BY HAND
+  Drag the round handle above the crop (Shift: steps of 5°), type an angle or use "Align to line".
+  If the crop then reaches beyond the scan, the corners are filled: "Margin" > "Missing corners".
+
+ASPECT RATIO
+  If the scan has a resolution (dpi), the program compares its size with standard sizes of CD, vinyl, cassette,
+  DVD, Blu-ray and MiniDisc. "Recognised: ..." uses the ratio and, if it is clear, the type.
+  Nothing is distorted, only cut off or extended with background. A warning appears from a loss of 3 %.
+  A chosen ratio is kept while dragging, otherwise hold Shift.
+  Automatic for everything: Settings > Margins (off by default).
+
+UPLOAD
+  "Release & folder" > "Open the cover art page on MusicBrainz". Drop all images there at once.
+  The userscript in the folder "userscript" fills in types and comments from the file names.
+  It reads the pattern "{no} {types} ({comment})". Only you submit.
+
+COLOUR
+  Tab "Colour": white balance (automatic or by picking a white spot) and sliders, for one image or for all.
+  With everything at 0 the colours stay exactly as in the scan. CMYK scans always stay unchanged.
+
+SESSION
+  The program remembers work that is not saved and offers it again at the next start.
+
+FILE FORMATS
+  Reads: JPG, PNG, TIFF, PDF (both also with several pages), BMP, WebP, GIF, JP2, AVIF.
+  Saves: same as the scan, PNG, JPEG, TIFF or WebP (Settings > Saving).
+  MusicBrainz accepts JPG, PNG, GIF and PDF.
+
+REDACTING
+  The area is overwritten in all saved images of this scan before they are rotated and saved.
+  Only your original scan still holds the information.
+
+REMOVING
+  Delete this folder and %LOCALAPPDATA%\MBscancrop.

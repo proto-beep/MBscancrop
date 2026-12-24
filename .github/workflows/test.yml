@@ -1,0 +1,42 @@
+# Windows: Start.bat as if files were dropped onto it, then image core and program. Ubuntu: userscript.
+name: Test
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      QT_QPA_PLATFORM: offscreen
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start.bat with dropped files
+        shell: pwsh
+        run: |
+          $env:MBSCANCROP_CONFIG = "$env:RUNNER_TEMP\settings"
+          python tests/test_start_windows.py
+          exit $LASTEXITCODE
+      - name: Image core and program
+        shell: pwsh
+        run: |
+          $base = "$env:LOCALAPPDATA\MBscancrop"
+          $env:UV_CACHE_DIR = "$base\cache"
+          $env:UV_PYTHON_INSTALL_DIR = "$base\python"
+          $env:UV_PYTHON_PREFERENCE = "only-managed"
+          $py = & "$base\uv-0.11.32\uv.exe" python find --script program/MBscancrop.py
+          & $py tests/test_program.py
+          exit $LASTEXITCODE
+
+  userscript:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: node tests/test_userscript.cjs
