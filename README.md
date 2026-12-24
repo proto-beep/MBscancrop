@@ -16,7 +16,7 @@ Crop, straighten and name scans of music releases for [MusicBrainz](https://musi
 ## Install
 
 1. **Code → Download ZIP**, then unpack it.
-2. Double-click `Start.bat`. The first start downloads what it needs, which takes a few minutes.
+2. Double-click `Start.bat`. The first start downloads about 200 MB, which takes a few minutes. Windows may warn about an unknown publisher; choose **Run**.
 
 ## Use
 

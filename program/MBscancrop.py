@@ -40,7 +40,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
 import scan_core as core
 from scan_core import Frame
 
-VERSION = "1.4.1"
+VERSION = "1.4.2"
 MODES = [("full_bleed", "Full bleed (no margin)"), ("edge", "Exactly at the edge"),
         ("background", "With background"), ("manual", "Set by hand")]
 DEFAULTS = dict(crop_mode="full_bleed", trim_mm=0.1, margin_mm=1.3, media_bg=True, several=True, sensitivity=100, lid="auto",

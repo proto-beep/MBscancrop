@@ -4,6 +4,7 @@ title MBscancrop
 rem Files dropped onto Start.bat: pass the call on as it is, otherwise names with ampersands or exclamation marks fail
 set "MBSCANCROP_COMMAND_LINE="
 set "DROPPED="
+set "FIRST="
 setlocal EnableDelayedExpansion
 set "LINE=!cmdcmdline!"
 if /i not "!LINE:%~nx0=!"=="!LINE!" set "DROPPED=1"
@@ -33,15 +34,23 @@ set "SCRIPT=%~dp0program\MBscancrop.py"
 if not exist "%SCRIPT%" goto notunpacked
 if exist "%UVDIR%\uvw.exe" goto environment
 
-echo First start: the program downloads its components once.
-echo This needs an internet connection and takes a few minutes.
+echo First start: the program downloads its components once, about 200 MB.
+echo Usually this takes 1 to 5 minutes. Please leave this window open.
 echo.
+set "FIRST=1"
+echo Step 1 of 3: installer
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0program\setup.ps1" -Target "%UVDIR%"
 if errorlevel 1 goto failed
 
 :environment
+if not defined FIRST goto sync
+echo.
+echo Step 2 of 3: Python and libraries (the largest part)
+:sync
 "%UVDIR%\uv.exe" sync --script "%SCRIPT%" --locked
 if errorlevel 1 goto failed
+if defined FIRST echo.
+if defined FIRST echo Step 3 of 3: starting. The first time the window can take up to a minute to appear.
 if defined DROPPED goto dropped
 start "" "%UVDIR%\uvw.exe" run --locked --gui-script "%SCRIPT%" %*
 exit /b 0

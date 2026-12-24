@@ -1,8 +1,10 @@
-﻿MBscancrop 1.4.1
+﻿MBscancrop 1.4.2
 
 START
   Unpack the ZIP, then double-click Start.bat. The first start downloads the components
-  (to %LOCALAPPDATA%\MBscancrop). If Windows asks: "More info" > "Run anyway".
+  (to %LOCALAPPDATA%\MBscancrop). If Windows warns about an unknown
+  publisher: "Run", or "More info" > "Run anyway". To avoid it, before unpacking: right-click the ZIP >
+  Properties > "Unblock".
 
 STEPS
   1. Drag a folder with scans into the window, or in Explorer straight onto Start.bat. Check scans marked yellow.
